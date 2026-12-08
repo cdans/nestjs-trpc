@@ -131,8 +131,23 @@ If `AdminUsersRouter` has the alias `users`, its `list` procedure is served as `
 - A router can have only one parent. Listing it under a second parent fails at startup.
 - Children that share an alias are merged. A procedure defined twice, or a name that is both a procedure and a router, fails at startup.
 - Children are matched by class, so a root `controlling` router and an `admin.controlling` router can share the alias `controlling`.
-- Middlewares on the parent apply only to the parent's own procedures, not to its children.
+- A child inherits its parent's middlewares. Its procedures run the parent's `@UseMiddlewares()` first, then the child's own, and this continues through deeper nesting (grandparent, parent, child). A middleware listed on both runs once. To keep a router out of a parent's middlewares, don't list it as a child.
 - The parent is registered as a provider like any other router, and its file has to match the generator's router pattern. Import each child by name from a relative path, or declare it in the same file.
+
+Because children inherit middlewares, the parent can carry an auth check for the whole group:
+
+```typescript filename="admin.router.ts" copy
+import { Router, UseMiddlewares } from 'nestjs-trpc';
+import { AuthMiddleware } from './auth.middleware';
+import { AdminUsersRouter } from './users/admin-users.router';
+import { AdminBillingRouter } from './billing/admin-billing.router';
+
+@Router({ alias: 'admin', children: [AdminUsersRouter, AdminBillingRouter] })
+@UseMiddlewares(AuthMiddleware)
+export class AdminRouter {}
+```
+
+Every `admin.*` procedure now runs `AuthMiddleware` before its own middlewares, and a new child router is covered as soon as it is listed in `children`.
 
 <Callout>
   To keep feature modules unaware of where they are mounted, put the parent router next to your `AppModule`, the same way NestJS's [`RouterModule`](https://docs.nestjs.com/recipes/router-module) builds REST paths with `children`.
