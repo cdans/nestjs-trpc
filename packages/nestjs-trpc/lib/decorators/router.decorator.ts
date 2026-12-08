@@ -13,7 +13,7 @@ import { ROUTER_METADATA_KEY } from '../trpc.constants';
  *
  * @param {object} args configuration object specifying:
  * - `alias` - string that defines a router alias. The alias is used both in the auto schema file generation, and for the actual api access.
- * - `children` - router classes served under this router, for example `admin.users.list`. A child is served only under its parent, and a router can have at most one parent.
+ * - `children` - router classes served under this router, for example `admin.users.list`. A child is served only under its parent, a router can have at most one parent, and children run this router's middlewares before their own.
  *
  * @see [Routers](https://nestjs-trpc.io/docs/routers)
  *

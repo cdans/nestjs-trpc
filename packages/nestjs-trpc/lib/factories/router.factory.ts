@@ -94,7 +94,7 @@ export class RouterFactory {
 
     routersByClass.forEach((route, routerClass) => {
       if (!childClasses.has(routerClass)) {
-        this.mountRouter(routerSchema, [], route, context);
+        this.mountRouter(routerSchema, ROOT_PARENT, route, context);
       }
     });
 
@@ -143,12 +143,13 @@ export class RouterFactory {
 
   private mountRouter(
     target: RouterNode,
-    parentPath: Array<string>,
+    parent: MountedParent,
     route: RouterInstance,
     context: MountContext,
   ): void {
-    const { instance, name, middlewares, alias, children } = route;
-    const path = [...parentPath, camelCase(alias ?? name)];
+    const { instance, name, alias, children } = route;
+    const path = [...parent.path, camelCase(alias ?? name)];
+    const middlewares = [...parent.middlewares, ...route.middlewares];
     const routerPath = path.join('.');
     const node = this.getOrCreateRouterNode(target, path, context.routerNodes);
     context.mountedRouters.add(route);
@@ -183,7 +184,7 @@ export class RouterFactory {
     children.forEach((child) => {
       this.mountRouter(
         node,
-        path,
+        { path, middlewares },
         context.routersByClass.get(child) as RouterInstance,
         context,
       );
@@ -213,6 +214,13 @@ export class RouterFactory {
 }
 
 type RouterNode = Record<string, any>;
+
+interface MountedParent {
+  path: Array<string>;
+  middlewares: RouterInstance['middlewares'];
+}
+
+const ROOT_PARENT: MountedParent = { path: [], middlewares: [] };
 
 interface MountContext {
   routersByClass: Map<Type<unknown>, RouterInstance>;

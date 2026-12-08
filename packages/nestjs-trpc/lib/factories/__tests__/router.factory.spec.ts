@@ -264,6 +264,65 @@ describe('RouterFactory', () => {
       await expect(caller.admin.users.list()).resolves.toBe('users');
     });
 
+    const middlewaresPassedFor = (instance: object) =>
+      (procedureFactory.serializeProcedures as jest.Mock).mock.calls.find(
+        ([, calledInstance]) => calledInstance === instance,
+      )![4];
+
+    it('runs ancestor middlewares before a child\'s own, through every level', () => {
+      class AuthMiddleware {}
+      class AuditMiddleware {}
+      class RolesMiddleware {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'roles' })
+      @Reflect.metadata(MIDDLEWARES_KEY, [RolesMiddleware])
+      class RolesRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users', children: [RolesRouter] })
+      @Reflect.metadata(MIDDLEWARES_KEY, [AuditMiddleware])
+      class UsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'admin', children: [UsersRouter] })
+      @Reflect.metadata(MIDDLEWARES_KEY, [AuthMiddleware])
+      class AdminRouter {}
+
+      const rolesRouter = new RolesRouter();
+      registerRouters([
+        { instance: new AdminRouter(), procedures: {} },
+        { instance: new UsersRouter(), procedures: {} },
+        { instance: rolesRouter, procedures: { list: query('roles') } },
+      ]);
+
+      routerFactory.serializeRoutes(router, procedureBuilder);
+
+      expect(middlewaresPassedFor(rolesRouter)).toEqual([
+        AuthMiddleware,
+        AuditMiddleware,
+        RolesMiddleware,
+      ]);
+    });
+
+    it('applies a parent\'s middlewares to its children when the parent has no procedures', () => {
+      class AuthMiddleware {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'admin', children: [UsersRouter] })
+      @Reflect.metadata(MIDDLEWARES_KEY, [AuthMiddleware])
+      class AdminRouter {}
+
+      const usersRouter = new UsersRouter();
+      registerRouters([
+        { instance: new AdminRouter(), procedures: {} },
+        { instance: usersRouter, procedures: { list: query('users') } },
+      ]);
+
+      routerFactory.serializeRoutes(router, procedureBuilder);
+
+      expect(middlewaresPassedFor(usersRouter)).toEqual([AuthMiddleware]);
+    });
+
     it('resolves children by class, so the same alias works at two levels', () => {
       @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'controlling' })
       class AdminControllingRouter {}
