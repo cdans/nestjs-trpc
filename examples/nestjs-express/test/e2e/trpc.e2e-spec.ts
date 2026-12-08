@@ -54,7 +54,7 @@ describe('tRPC Integration (e2e)', () => {
   });
 
   describe('admin router children', () => {
-    it('GET /trpc/admin.users.list serves the child under its parent with its middleware', async () => {
+    it('GET /trpc/admin.users.list serves the child under its parent with its parent middleware', async () => {
       const response = await request(app.getHttpServer())
         .get('/trpc/admin.users.list')
         .expect(200);
