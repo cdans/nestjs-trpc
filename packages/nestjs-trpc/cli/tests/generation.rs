@@ -60,6 +60,77 @@ fn snapshot_nested_routers() {
 }
 
 #[test]
+fn snapshot_router_children() {
+    let output = run_generation_on_fixture("children");
+    assert_snapshot!("router_children", output);
+}
+
+fn generation_error_for_routers(files: &[(&str, &str)]) -> String {
+    let source_directory = TempDir::new().expect("Failed to create temp directory");
+    for (name, content) in files {
+        fs::write(source_directory.path().join(name), content).expect("Failed to write router");
+    }
+    let output_directory = TempDir::new().expect("Failed to create temp directory");
+
+    run_generation(
+        source_directory.path(),
+        output_directory.path(),
+        "**/*.router.ts",
+        None,
+        false,
+    )
+    .expect_err("Generation should fail")
+    .to_string()
+}
+
+#[test]
+fn router_with_two_parents_fails() {
+    let error = generation_error_for_routers(&[
+        (
+            "users.router.ts",
+            "@Router({ alias: 'users' }) export class UsersRouter {}",
+        ),
+        (
+            "admin.router.ts",
+            "import { UsersRouter } from './users.router';\n\
+             @Router({ alias: 'admin', children: [UsersRouter] }) export class AdminRouter {}\n\
+             @Router({ alias: 'portal', children: [UsersRouter] }) export class PortalRouter {}",
+        ),
+    ]);
+
+    assert!(
+        error.contains("UsersRouter is listed in children of both AdminRouter and PortalRouter"),
+        "{error}"
+    );
+}
+
+#[test]
+fn child_that_is_not_a_router_fails() {
+    let error = generation_error_for_routers(&[(
+        "admin.router.ts",
+        "export class UsersService {}\n\
+         @Router({ alias: 'admin', children: [UsersService] }) export class AdminRouter {}",
+    )]);
+
+    assert!(error.contains("UsersService in"), "{error}");
+    assert!(error.contains("is not a @Router class"), "{error}");
+}
+
+#[test]
+fn router_nested_inside_itself_fails() {
+    let error = generation_error_for_routers(&[(
+        "loop.router.ts",
+        "@Router({ children: [SecondRouter] }) export class FirstRouter {}\n\
+         @Router({ children: [FirstRouter] }) export class SecondRouter {}",
+    )]);
+
+    assert!(
+        error.contains("is nested inside itself through children"),
+        "{error}"
+    );
+}
+
+#[test]
 fn snapshot_middleware_router() {
     let output = run_generation_on_fixture("middleware");
     assert_snapshot!("middleware_router", output);

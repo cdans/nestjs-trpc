@@ -1,6 +1,6 @@
 mod barrel;
 mod circular;
-mod declarations;
+pub(crate) mod declarations;
 pub mod module_path;
 mod resolver;
 mod types;

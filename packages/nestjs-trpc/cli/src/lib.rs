@@ -9,6 +9,7 @@ pub mod error;
 pub mod generation;
 pub mod generator;
 pub mod parser;
+mod router_children;
 pub mod scanner;
 pub mod tsconfig;
 pub mod validation;
@@ -49,6 +50,23 @@ pub struct RouterMetadata {
     pub alias: Option<String>,
     pub file_path: std::path::PathBuf,
     pub procedures: Vec<ProcedureMetadata>,
+    pub children: Vec<RouterReference>,
+}
+
+/// Identifies a router class by its declaring file, so two routers that share
+/// an alias at different nesting levels stay distinct.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RouterReference {
+    pub class_name: String,
+    pub file_path: std::path::PathBuf,
+}
+
+impl RouterMetadata {
+    #[must_use]
+    pub fn is_referenced_by(&self, reference: &RouterReference) -> bool {
+        (self.name.as_str(), self.file_path.as_path())
+            == (reference.class_name.as_str(), reference.file_path.as_path())
+    }
 }
 
 #[derive(Debug, Clone)]

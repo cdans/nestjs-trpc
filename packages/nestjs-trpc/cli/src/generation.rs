@@ -9,6 +9,7 @@ use tracing::{debug, info, warn};
 use crate::parser::decorator::collect_schema_identifiers;
 use crate::parser::local_function::{declares_unexported_function, specifier_exported_names};
 use crate::parser::module::TransformerInfo;
+use crate::router_children::{link_router_children, resolve_child_references};
 use crate::{
     build_imports_map, extract_procedures_from_class, flatten_zod_schema, DecoratorParser,
     FileScanner, GeneratorError, OutputInference, ParsedFile, ParserError, ProcedureMetadata,
@@ -39,7 +40,7 @@ pub fn run_generation(
 
     let router_files = scan_router_files(base_directory, router_pattern)?;
     let (typescript_parser, parsed_files) = parse_router_files(&router_files)?;
-    let mut routers = extract_routers(&parsed_files)?;
+    let mut routers = extract_routers(&parsed_files, &typescript_parser, base_directory)?;
     let schema_locations =
         build_schema_locations(&typescript_parser, &parsed_files, base_directory);
     ensure_parser_functions_are_importable(&routers, &parsed_files)?;
@@ -147,7 +148,11 @@ fn print_parse_error(error: &ParserError) {
     warn!("Parse error: {}", error);
 }
 
-fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
+fn extract_routers(
+    parsed_files: &[ParsedFile],
+    typescript_parser: &TsParser,
+    base_directory: &Path,
+) -> Result<Vec<RouterMetadata>> {
     let router_parser = RouterParser::new();
     let decorator_parser = DecoratorParser::new();
 
@@ -165,11 +170,20 @@ fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
 
             apply_output_inference(&mut procedures, &router_info);
 
+            let children = resolve_child_references(
+                &router_info.class_name,
+                &router_info.children,
+                parsed_file,
+                typescript_parser,
+                base_directory,
+            )?;
+
             let router_metadata = RouterMetadata {
                 name: router_info.class_name,
                 alias: router_info.alias,
                 file_path: router_info.file_path,
                 procedures,
+                children,
             };
 
             debug!(
@@ -190,6 +204,8 @@ fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
             parsed_files.len()
         );
     }
+
+    link_router_children(&mut routers)?;
 
     info!(
         routers = routers.len(),

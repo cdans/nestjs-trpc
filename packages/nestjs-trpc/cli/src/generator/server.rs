@@ -122,38 +122,57 @@ impl ServerGenerator {
             return format!("const appRouter = t.router({{}}){term}\n");
         }
 
-        let merged = merge_routers_by_key(routers);
-        let router_strings: Vec<String> = merged
+        let root_routers: Vec<&RouterMetadata> = routers
             .iter()
-            .map(|(key, procedures)| self.generate_merged_router_string(key, procedures, 1))
+            .filter(|router| !is_child_router(router, routers))
             .collect();
-
-        let routers_content = router_strings.join(",\n");
+        let routers_content = self.generate_merged_routers(&root_routers, routers, 1);
 
         format!("const appRouter = t.router({{\n{routers_content}\n}}){term}\n")
+    }
+
+    fn generate_merged_routers(
+        &self,
+        level_routers: &[&RouterMetadata],
+        all_routers: &[RouterMetadata],
+        depth: usize,
+    ) -> String {
+        merge_routers_by_key(level_routers, all_routers)
+            .iter()
+            .map(|(key, merged)| {
+                self.generate_merged_router_string(key, merged, all_routers, depth)
+            })
+            .collect::<Vec<String>>()
+            .join(",\n")
     }
 
     fn generate_merged_router_string(
         &self,
         router_key: &str,
-        procedures: &[&ProcedureMetadata],
+        merged: &MergedRouter<'_>,
+        all_routers: &[RouterMetadata],
         depth: usize,
     ) -> String {
         let indent = self.indent.repeat(depth);
         let inner_indent = self.indent.repeat(depth + 1);
 
-        if procedures.is_empty() {
-            return format!("{indent}{router_key}: t.router({{}})");
-        }
-
-        let procedure_strings: Vec<String> = procedures
+        let mut entries: Vec<String> = merged
+            .procedures
             .iter()
             .map(|procedure| self.generate_procedure_string(procedure, depth + 1))
             .collect();
 
-        let procedures_content = procedure_strings.join(",\n");
+        if !merged.children.is_empty() {
+            entries.push(self.generate_merged_routers(&merged.children, all_routers, depth + 1));
+        }
 
-        format!("{indent}{router_key}: t.router({{\n{procedures_content}\n{inner_indent}}})")
+        if entries.is_empty() {
+            return format!("{indent}{router_key}: t.router({{}})");
+        }
+
+        let content = entries.join(",\n");
+
+        format!("{indent}{router_key}: t.router({{\n{content}\n{inner_indent}}})")
     }
 
     #[must_use]
@@ -315,9 +334,25 @@ fn to_camel_case(s: &str) -> String {
     })
 }
 
-fn merge_routers_by_key(routers: &[RouterMetadata]) -> Vec<(String, Vec<&ProcedureMetadata>)> {
+#[derive(Default)]
+struct MergedRouter<'a> {
+    procedures: Vec<&'a ProcedureMetadata>,
+    children: Vec<&'a RouterMetadata>,
+}
+
+fn is_child_router(router: &RouterMetadata, all_routers: &[RouterMetadata]) -> bool {
+    all_routers
+        .iter()
+        .flat_map(|parent| &parent.children)
+        .any(|child| router.is_referenced_by(child))
+}
+
+fn merge_routers_by_key<'a>(
+    routers: &[&'a RouterMetadata],
+    all_routers: &'a [RouterMetadata],
+) -> Vec<(String, MergedRouter<'a>)> {
     let mut key_order: Vec<String> = Vec::new();
-    let mut merged: HashMap<String, Vec<&ProcedureMetadata>> = HashMap::new();
+    let mut merged: HashMap<String, MergedRouter<'a>> = HashMap::new();
 
     for router in routers {
         let key = router
@@ -329,12 +364,20 @@ fn merge_routers_by_key(routers: &[RouterMetadata]) -> Vec<(String, Vec<&Procedu
             key_order.push(key.clone());
         }
 
-        merged.entry(key).or_default().extend(&router.procedures);
+        let entry = merged.entry(key).or_default();
+        entry.procedures.extend(&router.procedures);
+        entry
+            .children
+            .extend(router.children.iter().filter_map(|child| {
+                all_routers
+                    .iter()
+                    .find(|candidate| candidate.is_referenced_by(child))
+            }));
     }
 
     key_order
         .into_iter()
-        .filter_map(|key| merged.remove(&key).map(|procedures| (key, procedures)))
+        .filter_map(|key| merged.remove(&key).map(|router| (key, router)))
         .collect()
 }
 
@@ -398,6 +441,7 @@ mod tests {
             alias: alias.map(std::string::ToString::to_string),
             file_path: std::path::PathBuf::from("test.router.ts"),
             procedures,
+            children: Vec::new(),
         }
     }
 
@@ -907,6 +951,7 @@ mod tests {
             alias: None,
             file_path: std::path::PathBuf::from("test.ts"),
             procedures: vec![],
+            children: vec![],
         };
 
         let output = generator.generate_router_string(&router, 1);

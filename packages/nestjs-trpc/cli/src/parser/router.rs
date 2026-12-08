@@ -4,7 +4,7 @@ use swc_ecma_ast::{
     CallExpr, Callee, Class, Decl, Decorator, Expr, ExprOrSpread, Lit, ModuleDecl, ModuleItem,
     ObjectLit, Prop, PropName, PropOrSpread, Stmt,
 };
-use tracing::{debug, trace};
+use tracing::{debug, trace, warn};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RouterExportKind {
@@ -19,6 +19,8 @@ pub struct RouterInfo {
 
     pub alias: Option<String>,
 
+    pub children: Vec<String>,
+
     pub file_path: PathBuf,
 
     pub export_kind: RouterExportKind,
@@ -26,6 +28,12 @@ pub struct RouterInfo {
 
 #[derive(Debug, Clone, Default)]
 pub struct RouterParser;
+
+#[derive(Debug, Default)]
+struct RouterOptions {
+    alias: Option<String>,
+    children: Vec<String>,
+}
 
 impl RouterParser {
     #[must_use]
@@ -126,28 +134,27 @@ impl RouterParser {
             .decorators
             .iter()
             .find_map(Self::extract_router_decorator_info)
-            .map(|alias| RouterInfo {
+            .map(|options| RouterInfo {
                 class_name: class_name.to_string(),
-                alias,
+                alias: options.alias,
+                children: options.children,
                 file_path: file_path.to_path_buf(),
                 export_kind,
             })
     }
 
-    #[allow(clippy::option_option)] // Intentional: None=not Router, Some(None)=no alias, Some(Some)=alias
-    fn extract_router_decorator_info(decorator: &Decorator) -> Option<Option<String>> {
+    fn extract_router_decorator_info(decorator: &Decorator) -> Option<RouterOptions> {
         match &*decorator.expr {
             Expr::Call(call_expr) => Self::extract_from_call_expr(call_expr),
             Expr::Ident(ident) if ident.sym.as_ref() == "Router" => {
                 trace!("Found @Router decorator without arguments");
-                Some(None)
+                Some(RouterOptions::default())
             }
             _ => None,
         }
     }
 
-    #[allow(clippy::option_option)]
-    fn extract_from_call_expr(call_expression: &CallExpr) -> Option<Option<String>> {
+    fn extract_from_call_expr(call_expression: &CallExpr) -> Option<RouterOptions> {
         let is_router_call = Self::is_router_callee(&call_expression.callee);
 
         if !is_router_call {
@@ -156,12 +163,11 @@ impl RouterParser {
 
         trace!("Found @Router() call expression");
 
-        if call_expression.args.is_empty() {
-            return Some(None);
-        }
+        let Some(first_argument) = call_expression.args.first() else {
+            return Some(RouterOptions::default());
+        };
 
-        let first_argument = &call_expression.args[0];
-        Some(Self::extract_alias_from_argument(first_argument))
+        Some(Self::extract_options_from_argument(first_argument))
     }
 
     fn is_router_callee(callee: &Callee) -> bool {
@@ -176,12 +182,15 @@ impl RouterParser {
         identifier.sym.as_ref() == "Router"
     }
 
-    fn extract_alias_from_argument(argument: &ExprOrSpread) -> Option<String> {
+    fn extract_options_from_argument(argument: &ExprOrSpread) -> RouterOptions {
         let Expr::Object(object_literal) = &*argument.expr else {
-            return None;
+            return RouterOptions::default();
         };
 
-        Self::extract_alias_from_object(object_literal)
+        RouterOptions {
+            alias: Self::extract_alias_from_object(object_literal),
+            children: Self::extract_children_from_object(object_literal),
+        }
     }
 
     fn extract_alias_from_object(object: &ObjectLit) -> Option<String> {
@@ -190,6 +199,15 @@ impl RouterParser {
             .iter()
             .filter_map(extract_property_box)
             .find_map(extract_alias_from_property)
+    }
+
+    fn extract_children_from_object(object: &ObjectLit) -> Vec<String> {
+        object
+            .props
+            .iter()
+            .filter_map(extract_property_box)
+            .find_map(extract_children_from_property)
+            .unwrap_or_default()
     }
 }
 
@@ -212,17 +230,48 @@ fn extract_alias_from_property(property: &Prop) -> Option<String> {
 }
 
 fn extract_alias_from_key_value(key_value: &swc_ecma_ast::KeyValueProp) -> Option<String> {
-    let is_alias_key = is_alias_key(&key_value.key);
-    if !is_alias_key {
+    if !is_property_key(&key_value.key, "alias") {
         return None;
     }
     extract_string_value(&key_value.value)
 }
 
-fn is_alias_key(key: &PropName) -> bool {
+fn extract_children_from_property(property: &Prop) -> Option<Vec<String>> {
+    let Prop::KeyValue(key_value) = property else {
+        return None;
+    };
+    if !is_property_key(&key_value.key, "children") {
+        return None;
+    }
+    let Expr::Array(array) = &*key_value.value else {
+        warn!("Router children must be an array literal of router classes; ignoring them");
+        return Some(Vec::new());
+    };
+
+    Some(
+        array
+            .elems
+            .iter()
+            .flatten()
+            .filter_map(extract_child_class_name)
+            .collect(),
+    )
+}
+
+fn extract_child_class_name(element: &ExprOrSpread) -> Option<String> {
+    match &*element.expr {
+        Expr::Ident(identifier) if element.spread.is_none() => Some(identifier.sym.to_string()),
+        _ => {
+            warn!("Router children entries must be class names; ignoring an entry");
+            None
+        }
+    }
+}
+
+fn is_property_key(key: &PropName, name: &str) -> bool {
     match key {
-        PropName::Ident(ident) => &*ident.sym == "alias",
-        PropName::Str(s) => &*s.value.to_string_lossy() == "alias",
+        PropName::Ident(ident) => &*ident.sym == name,
+        PropName::Str(s) => s.value.to_string_lossy() == name,
         _ => false,
     }
 }
@@ -522,12 +571,14 @@ mod tests {
         let info1 = RouterInfo {
             class_name: "Test".to_string(),
             alias: Some("test".to_string()),
+            children: Vec::new(),
             file_path: PathBuf::from("test.ts"),
             export_kind: RouterExportKind::Named,
         };
         let info2 = RouterInfo {
             class_name: "Test".to_string(),
             alias: Some("test".to_string()),
+            children: Vec::new(),
             file_path: PathBuf::from("test.ts"),
             export_kind: RouterExportKind::Named,
         };
@@ -539,6 +590,7 @@ mod tests {
         let info = RouterInfo {
             class_name: "Test".to_string(),
             alias: Some("test".to_string()),
+            children: Vec::new(),
             file_path: PathBuf::from("test.ts"),
             export_kind: RouterExportKind::Named,
         };
@@ -551,6 +603,7 @@ mod tests {
         let info = RouterInfo {
             class_name: "Test".to_string(),
             alias: Some("test".to_string()),
+            children: Vec::new(),
             file_path: PathBuf::from("test.ts"),
             export_kind: RouterExportKind::Named,
         };
@@ -611,6 +664,25 @@ mod tests {
 
         assert_eq!(routers.len(), 1);
         assert_eq!(routers[0].alias, Some("users".to_string()));
+    }
+
+    #[test]
+    fn test_extract_router_with_children() {
+        let source = r"
+            @Router({ alias: 'admin', children: [AdminUsersRouter, AdminBillingRouter] })
+            export class AdminRouter {}
+        ";
+
+        let routers = parse_and_extract(source);
+
+        assert_eq!(routers[0].alias, Some("admin".to_string()));
+        assert_eq!(
+            routers[0].children,
+            vec![
+                "AdminUsersRouter".to_string(),
+                "AdminBillingRouter".to_string()
+            ]
+        );
     }
 
     #[test]
