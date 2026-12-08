@@ -112,6 +112,32 @@ The `@Query(){:tsx}` decorator before the `findAll(){:tsx}` method tells **NestJ
 Similar to NestJS providers, we need to register the routers with Nest so that it can perform the injection and type generation. 
 We do this by editing our module file and adding the routers to the `providers` array of the `@Module(){:tsx}` decorator.
 
+#### Nested routers
+A router can list other routers in `children` to serve them under its own name, like nested routers in tRPC.
+The parent can be an empty class that only groups its children:
+
+```typescript filename="admin.router.ts" copy
+import { Router } from 'nestjs-trpc';
+import { AdminUsersRouter } from './users/admin-users.router';
+import { AdminBillingRouter } from './billing/admin-billing.router';
+
+@Router({ alias: 'admin', children: [AdminUsersRouter, AdminBillingRouter] })
+export class AdminRouter {}
+```
+
+If `AdminUsersRouter` has the alias `users`, its `list` procedure is served as `admin.users.list`, and the client calls `trpc.admin.users.list`.
+
+- A child is served only under its parent, not at the root as well.
+- A router can have only one parent. Listing it under a second parent fails at startup.
+- Children that share an alias are merged. A procedure defined twice, or a name that is both a procedure and a router, fails at startup.
+- Children are matched by class, so a root `controlling` router and an `admin.controlling` router can share the alias `controlling`.
+- Middlewares on the parent apply only to the parent's own procedures, not to its children.
+- The parent is registered as a provider like any other router, and its file has to match the generator's router pattern. Import each child by name from a relative path, or declare it in the same file.
+
+<Callout>
+  To keep feature modules unaware of where they are mounted, put the parent router next to your `AppModule`, the same way NestJS's [`RouterModule`](https://docs.nestjs.com/recipes/router-module) builds REST paths with `children`.
+</Callout>
+
 #### Method Decorators
 
 ##### Procedures
