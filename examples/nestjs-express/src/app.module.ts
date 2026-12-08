@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { UserRouter } from './user.router';
 import { EventRouter } from './event.router';
+import { AdminRouter } from './admin.router';
+import { AdminUsersRouter } from './admin/admin-users.router';
 import { TRPCModule } from 'nestjs-trpc';
 import { UserService } from './user.service';
 import { ProtectedMiddleware } from './protected.middleware';
@@ -17,6 +19,8 @@ import { TrpcPanelController } from './trpc-panel.controller';
   providers: [
     UserRouter,
     EventRouter,
+    AdminRouter,
+    AdminUsersRouter,
     AppContext,
     UserService,
     ProtectedMiddleware,

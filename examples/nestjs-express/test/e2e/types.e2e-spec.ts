@@ -19,4 +19,11 @@ describe('Generated Types (e2e)', () => {
 
     expect(true).toBe(true);
   });
+
+  it('AppRouter nests child routers under their parent', () => {
+    type AdminUsersList = AppRouter['admin']['users']['list'];
+    type RootUsers = AppRouter['users']['getUserById'];
+
+    expect(true).toBe(true);
+  });
 });

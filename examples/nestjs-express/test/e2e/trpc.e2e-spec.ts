@@ -52,4 +52,19 @@ describe('tRPC Integration (e2e)', () => {
       expect(response.body).toHaveProperty('error');
     });
   });
+
+  describe('admin router children', () => {
+    it('GET /trpc/admin.users.list serves the child under its parent with its middleware', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/trpc/admin.users.list')
+        .expect(200);
+
+      expect(response.body.result.data.users).toHaveLength(1);
+      expect(response.body.result.data.ben).toBe(1);
+    });
+
+    it('GET /trpc/users.list returns 404 because the child is not served at the root', async () => {
+      await request(app.getHttpServer()).get('/trpc/users.list').expect(404);
+    });
+  });
 });
