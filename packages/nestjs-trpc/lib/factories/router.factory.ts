@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { Type } from '@nestjs/common';
 import type { LoggerService } from '@nestjs/common';
 import { ModulesContainer } from '@nestjs/core';
 import { InstanceWrapper } from '@nestjs/core/injector/instance-wrapper';
@@ -68,6 +69,7 @@ export class RouterFactory {
       instance,
       alias: router.alias,
       middlewares: middlewares,
+      children: router.children ?? [],
     };
   }
 
@@ -75,35 +77,150 @@ export class RouterFactory {
     router: TRPCRouter,
     procedure: TRPCPublicProcedure,
   ): Record<string, any> {
-    const routers = this.getRouters();
-    const routerSchema = Object.create({});
+    const routersByClass = new Map(
+      this.getRouters().map((route) => [
+        (route.instance as object).constructor as Type<unknown>,
+        route,
+      ]),
+    );
+    const childClasses = this.collectChildClasses(routersByClass);
+    const routerSchema: RouterNode = {};
+    const context: MountContext = {
+      routersByClass,
+      procedure,
+      routerNodes: new WeakSet(),
+      mountedRouters: new Set(),
+    };
 
-    routers.forEach((route) => {
-      const { instance, name, middlewares, alias } = route;
-      const camelCasedRouterName = camelCase(alias ?? name);
-      const prototype = Object.getPrototypeOf(instance);
-
-      const procedures = this.procedureFactory.getProcedures(
-        instance,
-        prototype,
-      );
-
-      this.logger.log(
-        `Router ${name} as ${camelCasedRouterName}.`,
-        'Router Factory',
-      );
-
-      const routerProcedures = this.procedureFactory.serializeProcedures(
-        procedures,
-        instance,
-        camelCasedRouterName,
-        procedure,
-        middlewares,
-      );
-
-      routerSchema[camelCasedRouterName] = routerProcedures;
+    routersByClass.forEach((route, routerClass) => {
+      if (!childClasses.has(routerClass)) {
+        this.mountRouter(routerSchema, [], route, context);
+      }
     });
+
+    const unmountedRouters = [...routersByClass.values()].filter(
+      (route) => !context.mountedRouters.has(route),
+    );
+    if (unmountedRouters.length > 0) {
+      const names = unmountedRouters.map((route) => route.name).join(', ');
+      throw new Error(
+        `Routers ${names} are nested inside themselves through "children".`,
+      );
+    }
 
     return routerSchema;
   }
+
+  private collectChildClasses(
+    routersByClass: Map<Type<unknown>, RouterInstance>,
+  ): Map<Type<unknown>, string> {
+    const parentNameByChild = new Map<Type<unknown>, string>();
+
+    routersByClass.forEach((parent) => {
+      parent.children.forEach((child) => {
+        if (child == null) {
+          throw new Error(
+            `Router ${parent.name} has an undefined entry in "children", which usually means a circular import.`,
+          );
+        }
+        if (!routersByClass.has(child)) {
+          throw new Error(
+            `Router ${parent.name} lists ${child.name} in "children", but ${child.name} is not a @Router() registered as a provider.`,
+          );
+        }
+        const otherParentName = parentNameByChild.get(child);
+        if (otherParentName != null) {
+          throw new Error(
+            `Router ${child.name} is listed in "children" of both ${otherParentName} and ${parent.name}. A router can have only one parent.`,
+          );
+        }
+        parentNameByChild.set(child, parent.name);
+      });
+    });
+
+    return parentNameByChild;
+  }
+
+  private mountRouter(
+    target: RouterNode,
+    parentPath: Array<string>,
+    route: RouterInstance,
+    context: MountContext,
+  ): void {
+    const { instance, name, middlewares, alias, children } = route;
+    const path = [...parentPath, camelCase(alias ?? name)];
+    const routerPath = path.join('.');
+    const node = this.getOrCreateRouterNode(target, path, context.routerNodes);
+    context.mountedRouters.add(route);
+
+    const procedures = this.procedureFactory.getProcedures(
+      instance,
+      Object.getPrototypeOf(instance),
+    );
+
+    this.logger.log(`Router ${name} as ${routerPath}.`, 'Router Factory');
+
+    const routerProcedures = this.procedureFactory.serializeProcedures(
+      procedures,
+      instance,
+      routerPath,
+      context.procedure,
+      middlewares,
+    );
+
+    Object.entries(routerProcedures).forEach(([procedureName, procedure]) => {
+      if (hasOwnKey(node, procedureName)) {
+        const procedurePath = `${routerPath}.${procedureName}`;
+        throw new Error(
+          context.routerNodes.has(node[procedureName])
+            ? `"${procedurePath}" is both a procedure and a router.`
+            : `Procedure "${procedurePath}" is defined more than once.`,
+        );
+      }
+      node[procedureName] = procedure;
+    });
+
+    children.forEach((child) => {
+      this.mountRouter(
+        node,
+        path,
+        context.routersByClass.get(child) as RouterInstance,
+        context,
+      );
+    });
+  }
+
+  private getOrCreateRouterNode(
+    target: RouterNode,
+    path: Array<string>,
+    routerNodes: WeakSet<object>,
+  ): RouterNode {
+    const key = path[path.length - 1];
+
+    if (!hasOwnKey(target, key)) {
+      const node: RouterNode = {};
+      routerNodes.add(node);
+      target[key] = node;
+      return node;
+    }
+
+    if (!routerNodes.has(target[key])) {
+      throw new Error(`"${path.join('.')}" is both a procedure and a router.`);
+    }
+
+    return target[key];
+  }
+}
+
+type RouterNode = Record<string, any>;
+
+interface MountContext {
+  routersByClass: Map<Type<unknown>, RouterInstance>;
+  procedure: TRPCPublicProcedure;
+  routerNodes: WeakSet<object>;
+  mountedRouters: Set<RouterInstance>;
+}
+
+function hasOwnKey(node: RouterNode, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(node, key);
 }

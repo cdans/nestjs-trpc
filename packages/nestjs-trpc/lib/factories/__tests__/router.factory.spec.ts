@@ -119,6 +119,7 @@ describe('RouterFactory', () => {
         instance: userRouterInstance,
         alias: 'users',
         middlewares: [],
+        children: [],
       });
     });
   });
@@ -214,6 +215,194 @@ describe('RouterFactory', () => {
         'users',
         mockProcedureBuilder,
         []
+      );
+    });
+  });
+
+  describe('serializeRoutes with children', () => {
+    const procedureBuilder = {} as any;
+
+    function registerRouters(
+      routers: Array<{ instance: object; procedures: Record<string, any> }>,
+    ) {
+      const providers = new Map(
+        routers.map(({ instance }) => [
+          instance.constructor.name,
+          { name: instance.constructor.name, instance, isResolved: true },
+        ]),
+      );
+      modulesContainer.set('TestModule', { providers } as any);
+
+      (procedureFactory.getProcedures as jest.Mock).mockReturnValue([]);
+      (procedureFactory.serializeProcedures as jest.Mock).mockImplementation(
+        (_procedures, instance) =>
+          routers.find((router) => router.instance === instance)!.procedures,
+      );
+    }
+
+    const query = (value: string) => procedure.query(() => value);
+
+    it('serves a child only under its parent', async () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, {
+        alias: 'admin',
+        children: [UsersRouter],
+      })
+      class AdminRouter {}
+
+      registerRouters([
+        { instance: new AdminRouter(), procedures: {} },
+        { instance: new UsersRouter(), procedures: { list: query('users') } },
+      ]);
+
+      const schema = routerFactory.serializeRoutes(router, procedureBuilder);
+      const caller = router(schema).createCaller({}) as any;
+
+      expect(Object.keys(schema)).toEqual(['admin']);
+      await expect(caller.admin.users.list()).resolves.toBe('users');
+    });
+
+    it('resolves children by class, so the same alias works at two levels', () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'controlling' })
+      class AdminControllingRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'controlling' })
+      class ControllingRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, {
+        alias: 'admin',
+        children: [AdminControllingRouter],
+      })
+      class AdminRouter {}
+
+      registerRouters([
+        { instance: new ControllingRouter(), procedures: { report: query('root') } },
+        { instance: new AdminRouter(), procedures: {} },
+        {
+          instance: new AdminControllingRouter(),
+          procedures: { audit: query('admin') },
+        },
+      ]);
+
+      const schema = routerFactory.serializeRoutes(router, procedureBuilder);
+
+      expect(Object.keys(schema.controlling)).toEqual(['report']);
+      expect(Object.keys(schema.admin.controlling)).toEqual(['audit']);
+    });
+
+    it('merges siblings that share an alias', () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UserQueriesRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UserMutationsRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, {
+        alias: 'admin',
+        children: [UserQueriesRouter, UserMutationsRouter],
+      })
+      class AdminRouter {}
+
+      registerRouters([
+        { instance: new AdminRouter(), procedures: {} },
+        { instance: new UserQueriesRouter(), procedures: { list: query('a') } },
+        { instance: new UserMutationsRouter(), procedures: { create: query('b') } },
+      ]);
+
+      const schema = routerFactory.serializeRoutes(router, procedureBuilder);
+
+      expect(Object.keys(schema.admin.users)).toEqual(['list', 'create']);
+    });
+
+    it('throws when two merged routers define the same procedure', () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class FirstUsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class SecondUsersRouter {}
+
+      registerRouters([
+        { instance: new FirstUsersRouter(), procedures: { list: query('a') } },
+        { instance: new SecondUsersRouter(), procedures: { list: query('b') } },
+      ]);
+
+      expect(() => routerFactory.serializeRoutes(router, procedureBuilder)).toThrow(
+        'Procedure "users.list" is defined more than once.',
+      );
+    });
+
+    it('throws when a key is both a procedure and a router', () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, {
+        alias: 'admin',
+        children: [UsersRouter],
+      })
+      class AdminRouter {}
+
+      registerRouters([
+        { instance: new AdminRouter(), procedures: { users: query('a') } },
+        { instance: new UsersRouter(), procedures: {} },
+      ]);
+
+      expect(() => routerFactory.serializeRoutes(router, procedureBuilder)).toThrow(
+        '"admin.users" is both a procedure and a router.',
+      );
+    });
+
+    it('throws when a router has two parents', () => {
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'users' })
+      class UsersRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'admin', children: [UsersRouter] })
+      class AdminRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, { alias: 'portal', children: [UsersRouter] })
+      class PortalRouter {}
+
+      registerRouters([
+        { instance: new AdminRouter(), procedures: {} },
+        { instance: new PortalRouter(), procedures: {} },
+        { instance: new UsersRouter(), procedures: {} },
+      ]);
+
+      expect(() => routerFactory.serializeRoutes(router, procedureBuilder)).toThrow(
+        'Router UsersRouter is listed in "children" of both AdminRouter and PortalRouter. A router can have only one parent.',
+      );
+    });
+
+    it('throws when a child is not a registered router', () => {
+      class UnregisteredRouter {}
+
+      @Reflect.metadata(ROUTER_METADATA_KEY, {
+        alias: 'admin',
+        children: [UnregisteredRouter],
+      })
+      class AdminRouter {}
+
+      registerRouters([{ instance: new AdminRouter(), procedures: {} }]);
+
+      expect(() => routerFactory.serializeRoutes(router, procedureBuilder)).toThrow(
+        'Router AdminRouter lists UnregisteredRouter in "children", but UnregisteredRouter is not a @Router() registered as a provider.',
+      );
+    });
+
+    it('throws when routers nest inside each other', () => {
+      class FirstRouter {}
+      class SecondRouter {}
+      Reflect.defineMetadata(ROUTER_METADATA_KEY, { children: [SecondRouter] }, FirstRouter);
+      Reflect.defineMetadata(ROUTER_METADATA_KEY, { children: [FirstRouter] }, SecondRouter);
+
+      registerRouters([
+        { instance: new FirstRouter(), procedures: {} },
+        { instance: new SecondRouter(), procedures: {} },
+      ]);
+
+      expect(() => routerFactory.serializeRoutes(router, procedureBuilder)).toThrow(
+        'Routers FirstRouter, SecondRouter are nested inside themselves through "children".',
       );
     });
   });

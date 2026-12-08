@@ -1,4 +1,5 @@
 import { SetMetadata } from '@nestjs/common';
+import type { Type } from '@nestjs/common';
 import { ROUTER_METADATA_KEY } from '../trpc.constants';
 
 /**
@@ -12,11 +13,18 @@ import { ROUTER_METADATA_KEY } from '../trpc.constants';
  *
  * @param {object} args configuration object specifying:
  * - `alias` - string that defines a router alias. The alias is used both in the auto schema file generation, and for the actual api access.
+ * - `children` - router classes served under this router, for example `admin.users.list`. A child is served only under its parent, and a router can have at most one parent.
  *
  * @see [Routers](https://nestjs-trpc.io/docs/routers)
  *
  * @publicApi
  */
-export function Router(args?: { alias?: string }): ClassDecorator {
-  return SetMetadata(ROUTER_METADATA_KEY, { alias: args?.alias });
+export function Router(args?: {
+  alias?: string;
+  children?: Array<Type<unknown>>;
+}): ClassDecorator {
+  return SetMetadata(ROUTER_METADATA_KEY, {
+    alias: args?.alias,
+    children: args?.children ?? [],
+  });
 }
