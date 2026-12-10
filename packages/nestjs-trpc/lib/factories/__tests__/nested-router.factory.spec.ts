@@ -258,6 +258,15 @@ describe('RouterFactory nested procedures', () => {
     );
   });
 
+  it('rejects an undefined class, as left by a circular import', async () => {
+    @Router({ alias: 'admin', nested: { users: undefined as any } })
+    class AdminRouter {}
+
+    await expect(serialize({ providers: [AdminRouter] })).rejects.toThrow(
+      'Invalid nested router entry at "admin.users".',
+    );
+  });
+
   it('rejects a key with a dot', async () => {
     @Router({ alias: 'admin', nested: { 'users.paid': PaidUsersProcedures } })
     class AdminRouter {}
