@@ -38,8 +38,14 @@ pub fn run_generation(
     let start_time = Instant::now();
 
     let router_files = scan_router_files(base_directory, router_pattern)?;
-    let (typescript_parser, parsed_files) = parse_router_files(&router_files)?;
+    let (typescript_parser, mut parsed_files) = parse_router_files(&router_files)?;
     let mut routers = extract_routers(&parsed_files)?;
+    crate::nested_mounts::load_mounted_providers(
+        &mut routers,
+        &mut parsed_files,
+        &typescript_parser,
+        base_directory,
+    )?;
     let schema_locations =
         build_schema_locations(&typescript_parser, &parsed_files, base_directory);
     ensure_parser_functions_are_importable(&routers, &parsed_files)?;
@@ -58,7 +64,7 @@ pub fn run_generation(
         import_extension,
     )?;
 
-    let router_count = routers.len();
+    let router_count = routers.iter().filter(|router| router.standalone).count();
     let procedure_count = routers.iter().map(|r| r.procedures.len()).sum();
     // u128 millis won't overflow u64 for any realistic program lifetime (584 million years)
     #[allow(clippy::cast_possible_truncation)]
@@ -170,6 +176,8 @@ fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
                 alias: router_info.alias,
                 file_path: router_info.file_path,
                 procedures,
+                nested: router_info.nested,
+                standalone: true,
             };
 
             debug!(

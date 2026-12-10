@@ -138,6 +138,17 @@ impl<'a> ImportResolver<'a> {
         }
     }
 
+    /// Follows `name` exported from `file_path`, through barrel files, to the
+    /// file that declares it.
+    pub fn resolve_export(
+        &mut self,
+        file_path: &Path,
+        name: &str,
+        base_directory: &Path,
+    ) -> ImportResult<ResolvedImport> {
+        self.resolve_import(file_path, name, base_directory, 0)
+    }
+
     fn resolve_import(
         &mut self,
         file_path: &Path,

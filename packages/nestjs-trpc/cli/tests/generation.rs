@@ -108,6 +108,75 @@ fn non_exported_router_falls_back_to_any() {
 }
 
 #[test]
+fn snapshot_nested_mounts() {
+    let output = run_generation_on_fixture("nested-mounts");
+    assert_snapshot!("nested_mounts", output);
+}
+
+#[test]
+fn nested_mount_removed_from_its_router_disappears_from_the_output() {
+    let project = TempDir::new().expect("Failed to create temp directory");
+    copy_directory(&fixtures_directory().join("nested-mounts"), project.path());
+    let admin_router = project.path().join("src/admin.router.ts");
+    let output_path = project.path().join("generated");
+
+    let generate = || {
+        run_generation(project.path(), &output_path, "**/*.router.ts", None, false)
+            .expect("Generation failed");
+        fs::read_to_string(output_path.join("server.ts")).expect("Failed to read server.ts")
+    };
+
+    assert!(generate().contains("paid: t.router("));
+
+    let source = fs::read_to_string(&admin_router).unwrap();
+    fs::write(
+        &admin_router,
+        source.replace(", nested: { paid: PaidUsersProcedures }", ""),
+    )
+    .unwrap();
+
+    let output = generate();
+    assert!(!output.contains("paid: t.router("));
+    assert!(output.contains("users: t.router("));
+}
+
+#[test]
+fn nested_mount_of_an_unresolvable_class_names_its_path() {
+    let project = TempDir::new().expect("Failed to create temp directory");
+    fs::write(
+        project.path().join("admin.router.ts"),
+        "import { Router } from 'nestjs-trpc';\nimport { UsersProcedures } from 'users-package';\n\n@Router({ alias: 'admin', nested: { users: UsersProcedures } })\nexport class AdminRouter {}\n",
+    )
+    .unwrap();
+
+    let error = run_generation(
+        project.path(),
+        &project.path().join("generated"),
+        "**/*.router.ts",
+        None,
+        false,
+    )
+    .unwrap_err();
+
+    assert!(error
+        .to_string()
+        .contains("Could not find the class UsersProcedures mounted at \"admin.users\""));
+}
+
+fn copy_directory(source: &std::path::Path, target: &std::path::Path) {
+    for entry in fs::read_dir(source).unwrap() {
+        let entry = entry.unwrap();
+        let destination = target.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir_all(&destination).unwrap();
+            copy_directory(&entry.path(), &destination);
+        } else {
+            fs::copy(entry.path(), destination).unwrap();
+        }
+    }
+}
+
+#[test]
 fn snapshot_path_aliases() {
     let output = run_generation_on_fixture("path-aliases");
     assert_snapshot!("path_aliases", output);

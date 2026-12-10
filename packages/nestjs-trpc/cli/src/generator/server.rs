@@ -1,5 +1,5 @@
 use crate::generator::StaticGenerator;
-use crate::{OutputInference, ProcedureMetadata, RouterMetadata};
+use crate::{NestedRoute, OutputInference, ProcedureMetadata, RouterMetadata};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -125,7 +125,9 @@ impl ServerGenerator {
         let merged = merge_routers_by_key(routers);
         let router_strings: Vec<String> = merged
             .iter()
-            .map(|(key, procedures)| self.generate_merged_router_string(key, procedures, 1))
+            .map(|(key, procedures, nested)| {
+                self.generate_merged_router_string(key, procedures, nested, routers, 1)
+            })
             .collect();
 
         let routers_content = router_strings.join(",\n");
@@ -137,23 +139,51 @@ impl ServerGenerator {
         &self,
         router_key: &str,
         procedures: &[&ProcedureMetadata],
+        nested: &[&NestedRoute],
+        routers: &[RouterMetadata],
         depth: usize,
     ) -> String {
         let indent = self.indent.repeat(depth);
         let inner_indent = self.indent.repeat(depth + 1);
 
-        if procedures.is_empty() {
+        if procedures.is_empty() && nested.is_empty() {
             return format!("{indent}{router_key}: t.router({{}})");
         }
 
-        let procedure_strings: Vec<String> = procedures
+        let procedure_strings = procedures
             .iter()
-            .map(|procedure| self.generate_procedure_string(procedure, depth + 1))
-            .collect();
+            .map(|procedure| self.generate_procedure_string(procedure, depth + 1));
+        let nested_strings = nested
+            .iter()
+            .map(|route| self.generate_nested_route_string(route, routers, depth + 1));
 
-        let procedures_content = procedure_strings.join(",\n");
+        let procedures_content = procedure_strings
+            .chain(nested_strings)
+            .collect::<Vec<_>>()
+            .join(",\n");
 
         format!("{indent}{router_key}: t.router({{\n{procedures_content}\n{inner_indent}}})")
+    }
+
+    fn generate_nested_route_string(
+        &self,
+        route: &NestedRoute,
+        routers: &[RouterMetadata],
+        depth: usize,
+    ) -> String {
+        let procedures: Vec<&ProcedureMetadata> = route
+            .procedures
+            .iter()
+            .filter_map(|reference| {
+                routers
+                    .iter()
+                    .find(|router| router.is_declared_by(reference))
+            })
+            .flat_map(|router| &router.procedures)
+            .collect();
+        let children: Vec<&NestedRoute> = route.children.iter().collect();
+
+        self.generate_merged_router_string(&route.key, &procedures, &children, routers, depth)
     }
 
     #[must_use]
@@ -315,11 +345,13 @@ fn to_camel_case(s: &str) -> String {
     })
 }
 
-fn merge_routers_by_key(routers: &[RouterMetadata]) -> Vec<(String, Vec<&ProcedureMetadata>)> {
-    let mut key_order: Vec<String> = Vec::new();
-    let mut merged: HashMap<String, Vec<&ProcedureMetadata>> = HashMap::new();
+type MergedRouter<'a> = (String, Vec<&'a ProcedureMetadata>, Vec<&'a NestedRoute>);
 
-    for router in routers {
+fn merge_routers_by_key(routers: &[RouterMetadata]) -> Vec<MergedRouter<'_>> {
+    let mut key_order: Vec<String> = Vec::new();
+    let mut merged: HashMap<String, (Vec<&ProcedureMetadata>, Vec<&NestedRoute>)> = HashMap::new();
+
+    for router in routers.iter().filter(|router| router.standalone) {
         let key = router
             .alias
             .clone()
@@ -329,12 +361,18 @@ fn merge_routers_by_key(routers: &[RouterMetadata]) -> Vec<(String, Vec<&Procedu
             key_order.push(key.clone());
         }
 
-        merged.entry(key).or_default().extend(&router.procedures);
+        let entry = merged.entry(key).or_default();
+        entry.0.extend(&router.procedures);
+        entry.1.extend(&router.nested);
     }
 
     key_order
         .into_iter()
-        .filter_map(|key| merged.remove(&key).map(|procedures| (key, procedures)))
+        .filter_map(|key| {
+            merged
+                .remove(&key)
+                .map(|(procedures, nested)| (key, procedures, nested))
+        })
         .collect()
 }
 
@@ -398,6 +436,8 @@ mod tests {
             alias: alias.map(std::string::ToString::to_string),
             file_path: std::path::PathBuf::from("test.router.ts"),
             procedures,
+            nested: Vec::new(),
+            standalone: true,
         }
     }
 
@@ -907,6 +947,8 @@ mod tests {
             alias: None,
             file_path: std::path::PathBuf::from("test.ts"),
             procedures: vec![],
+            nested: vec![],
+            standalone: true,
         };
 
         let output = generator.generate_router_string(&router, 1);
