@@ -80,7 +80,7 @@ fn resolve_routes(
     for route in routes {
         let path = [parent_path, std::slice::from_ref(&route.key)].concat();
         if let Some(reference) = route.procedures.as_mut() {
-            reference.file_path = declaring_file(&reference.class_name, context)
+            *reference = find_declaration(reference, context)
                 .ok_or_else(|| unresolved_class(reference, &path, context))?;
         }
         resolve_routes(&mut route.children, &path, context)?;
@@ -101,13 +101,18 @@ fn unresolved_class(
     )
 }
 
-fn declaring_file(class_name: &str, context: &mut ResolveContext) -> Option<PathBuf> {
+/// Follows a class name as written in the router file to the class it names,
+/// which may be declared in another file and under another name.
+fn find_declaration(
+    reference: &ClassReference,
+    context: &mut ResolveContext,
+) -> Option<ClassReference> {
     let source_file = context.source_file;
-    if declares_class(source_file, class_name).is_some() {
-        return Some(source_file.file_path.clone());
+    if declares_class(source_file, &reference.class_name).is_some() {
+        return Some(reference.clone());
     }
 
-    let (specifier, imported_name) = find_import(source_file, class_name)?;
+    let (specifier, imported_name) = find_import(source_file, &reference.class_name)?;
     let source_directory = source_file.file_path.parent()?;
     let module_file = resolve_specifier(source_directory, &specifier)?;
     let resolved = context
@@ -122,7 +127,10 @@ fn declaring_file(class_name: &str, context: &mut ResolveContext) -> Option<Path
         .known_files
         .iter()
         .find(|path| fs::canonicalize(path).ok().as_ref() == Some(&declaring));
-    Some(known.cloned().unwrap_or(declaring))
+    Some(ClassReference {
+        class_name: resolved.name,
+        file_path: known.cloned().unwrap_or(declaring),
+    })
 }
 
 /// Returns whether the file declares the class, and whether it exports it by name.

@@ -141,6 +141,41 @@ fn nested_mount_removed_from_its_router_disappears_from_the_output() {
 }
 
 #[test]
+fn nested_mounts_resolve_local_renamed_and_exact_alias_imports() {
+    let project = TempDir::new().expect("Failed to create temp directory");
+    let write = |name: &str, content: &str| fs::write(project.path().join(name), content).unwrap();
+    write(
+        "tsconfig.json",
+        r##"{ "compilerOptions": { "paths": { "#billing": ["./billing.procedures"] } } }"##,
+    );
+    write(
+        "users.procedures.ts",
+        "import { Query } from 'nestjs-trpc';\nexport class UsersProcedures {\n  @Query()\n  list() {\n    return [];\n  }\n}\n",
+    );
+    write(
+        "billing.procedures.ts",
+        "import { Query } from 'nestjs-trpc';\nexport class BillingProcedures {\n  @Query()\n  total() {\n    return 0;\n  }\n}\n",
+    );
+    write(
+        "admin.router.ts",
+        "import { Query, Router } from 'nestjs-trpc';\nimport { UsersProcedures as Users } from './users.procedures';\nimport { BillingProcedures } from '#billing';\n\nclass AuditProcedures {\n  @Query()\n  log() {\n    return [];\n  }\n}\n\n@Router({ alias: 'admin', nested: { users: Users, billing: BillingProcedures, audit: AuditProcedures } })\nexport class AdminRouter {}\n",
+    );
+
+    let output_path = project.path().join("generated");
+    run_generation(project.path(), &output_path, "**/*.router.ts", None, false)
+        .expect("Generation failed");
+    let output = fs::read_to_string(output_path.join("server.ts")).unwrap();
+
+    for mount in [
+        "users: t.router({\n      list:",
+        "billing: t.router({\n      total:",
+        "audit: t.router({\n      log:",
+    ] {
+        assert!(output.contains(mount), "missing {mount:?} in:\n{output}");
+    }
+}
+
+#[test]
 fn nested_mount_of_an_unresolvable_class_names_its_path() {
     let project = TempDir::new().expect("Failed to create temp directory");
     fs::write(
