@@ -19,4 +19,15 @@ describe('Generated Types (e2e)', () => {
 
     expect(true).toBe(true);
   });
+
+  it('AppRouter types nested procedures at each mounted path', () => {
+    type Accounts = AppRouter['admin']['accounts']['list'];
+    type SupportAccounts = AppRouter['admin']['support']['accounts']['list'];
+    type Output = Accounts['_def']['$types']['output'];
+
+    const output: Output = { name: 'Ada', calls: 1, middlewares: [] };
+    const support: SupportAccounts | null = null;
+    expect(output.calls).toBe(1);
+    expect(support).toBeNull();
+  });
 });
