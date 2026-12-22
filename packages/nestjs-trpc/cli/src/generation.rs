@@ -9,6 +9,7 @@ use tracing::{debug, info, warn};
 use crate::parser::decorator::collect_schema_identifiers;
 use crate::parser::local_function::{declares_unexported_function, specifier_exported_names};
 use crate::parser::module::TransformerInfo;
+use crate::parser::nested::NestedError;
 use crate::{
     build_imports_map, extract_procedures_from_class, flatten_zod_schema, DecoratorParser,
     FileScanner, GeneratorError, OutputInference, ParsedFile, ParserError, ProcedureMetadata,
@@ -157,17 +158,16 @@ fn print_parse_error(error: &ParserError) {
 fn unsupported_nested_error(
     parsed_file: &ParsedFile,
     class_name: &str,
-    span: swc_common::Span,
+    error: NestedError,
 ) -> anyhow::Error {
-    let (line, column) = parsed_file.get_line_col(span);
+    let (line, column) = parsed_file.get_line_col(error.span);
     crate::error::ParserError::InvalidDecoratorArgs {
         path: parsed_file.file_path.clone(),
         decorator: "Router".to_string(),
         message: format!(
-            "{class_name} uses `{}` at line {line}, column {column} where the CLI expects an inline `nested` map. \
-            The CLI only reads inline objects of `key: Class` and `key: {{ ... }}` entries, \
-            so write the map inline.",
-            parsed_file.get_source_text(span)
+            "{class_name} uses `{}` at line {line}, column {column} in `nested`. {}",
+            parsed_file.get_source_text(error.span),
+            error.reason
         ),
     }
     .into()
@@ -185,8 +185,8 @@ fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
         let unsupported = router_infos
             .iter()
             .find_map(|router| Some((&router.class_name, router.unsupported_nested?)));
-        if let Some((class_name, span)) = unsupported {
-            return Err(unsupported_nested_error(parsed_file, class_name, span));
+        if let Some((class_name, error)) = unsupported {
+            return Err(unsupported_nested_error(parsed_file, class_name, error));
         }
 
         for router_info in router_infos {

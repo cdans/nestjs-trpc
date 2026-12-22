@@ -4,7 +4,7 @@ pub mod imports;
 pub mod local_function;
 pub mod middleware;
 pub mod module;
-mod nested;
+pub mod nested;
 pub mod procedure;
 pub mod router;
 pub mod schema;

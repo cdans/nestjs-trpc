@@ -9,11 +9,11 @@ use anyhow::{anyhow, Result};
 use swc_ecma_ast::{Decl, ImportSpecifier, ModuleDecl, ModuleExportName, ModuleItem, Stmt};
 
 use crate::parser::imports::module_path::resolve_module_path;
-use crate::parser::imports::ImportResolver;
+use crate::parser::imports::{DeclarationType, ImportResolver};
 use crate::tsconfig::resolve_compiler_options;
 use crate::{
     extract_procedures_from_class, ClassReference, DecoratorParser, NestedRoute, OutputInference,
-    ParsedFile, RouterMetadata, TsParser,
+    ParsedFile, ProcedureMetadata, RouterMetadata, TsParser,
 };
 
 /// Points every nested class reference at the file that declares the class,
@@ -48,10 +48,9 @@ pub fn load_mounted_providers(
         .iter_mut()
         .filter(|router| !router.nested.is_empty())
     {
-        let Some(source_file) = files_by_path.get(router.file_path.as_path()) else {
-            continue;
-        };
-        let mut nested = std::mem::take(&mut router.nested);
+        let source_file = files_by_path
+            .get(router.file_path.as_path())
+            .ok_or_else(|| anyhow!("{} is not a parsed file", router.file_path.display()))?;
         let mut context = ResolveContext {
             source_file,
             resolver: &mut resolver,
@@ -59,8 +58,7 @@ pub fn load_mounted_providers(
             known_files: &known_files,
         };
         let path = vec![router.alias.clone().unwrap_or_else(|| router.name.clone())];
-        resolve_routes(&mut nested, &path, &mut context)?;
-        router.nested = nested;
+        resolve_routes(&mut router.nested, &path, &mut context)?;
     }
 
     let mounted: Vec<ClassReference> = routers
@@ -77,6 +75,41 @@ pub fn load_mounted_providers(
         routers.push(load_provider(&reference, parsed_files, parser)?);
     }
 
+    for router in routers.iter().filter(|router| !router.nested.is_empty()) {
+        let path = vec![router.alias.clone().unwrap_or_else(|| router.name.clone())];
+        check_key_collisions(&router.procedures, &router.nested, &path, routers)?;
+    }
+
+    Ok(())
+}
+
+/// Fails when a nested key repeats a procedure name at the same level, which
+/// the runtime rejects too.
+fn check_key_collisions(
+    procedures: &[ProcedureMetadata],
+    nested: &[NestedRoute],
+    parent_path: &[String],
+    routers: &[RouterMetadata],
+) -> Result<()> {
+    for route in nested {
+        let path = [parent_path, std::slice::from_ref(&route.key)].concat();
+        if procedures
+            .iter()
+            .any(|procedure| procedure.name == route.key)
+        {
+            return Err(anyhow!(
+                "\"{}\" is both a procedure and a nested router.",
+                path.join(".")
+            ));
+        }
+        let mounted = route.procedures.as_ref().and_then(|reference| {
+            routers
+                .iter()
+                .find(|router| router.is_declared_by(reference))
+        });
+        let mounted_procedures = mounted.map_or(&[][..], |router| &router.procedures);
+        check_key_collisions(mounted_procedures, &route.children, &path, routers)?;
+    }
     Ok(())
 }
 
@@ -97,7 +130,7 @@ fn resolve_routes(
         let path = [parent_path, std::slice::from_ref(&route.key)].concat();
         if let Some(reference) = route.procedures.as_mut() {
             *reference = find_declaration(reference, context)
-                .ok_or_else(|| unresolved_class(reference, &path, context))?;
+                .map_err(|cause| unresolved_class(reference, &path, context, &cause))?;
         }
         resolve_routes(&mut route.children, &path, context)?;
     }
@@ -108,9 +141,10 @@ fn unresolved_class(
     reference: &ClassReference,
     path: &[String],
     context: &ResolveContext,
+    cause: &anyhow::Error,
 ) -> anyhow::Error {
     anyhow!(
-        "Could not find the class {} mounted at \"{}\" in {}. Import it with a relative path, a tsconfig path alias or a barrel file.",
+        "Could not find the class {} mounted at \"{}\" in {}: {cause}",
         reference.class_name,
         path.join("."),
         context.source_file.file_path.display()
@@ -122,29 +156,49 @@ fn unresolved_class(
 fn find_declaration(
     reference: &ClassReference,
     context: &mut ResolveContext,
-) -> Option<ClassReference> {
+) -> Result<ClassReference> {
     let source_file = context.source_file;
     if declares_class(source_file, &reference.class_name).is_some() {
-        return Some(reference.clone());
+        return Ok(reference.clone());
     }
 
-    let (specifier, imported_name) = find_import(source_file, &reference.class_name)?;
-    let source_directory = source_file.file_path.parent()?;
-    let module_file = resolve_specifier(source_directory, &specifier)?;
-    let resolved = context
-        .resolver
-        .resolve_export(&module_file, &imported_name, context.base_directory)
-        .ok()?;
+    let (specifier, imported_name) =
+        find_import(source_file, &reference.class_name).ok_or_else(|| {
+            anyhow!(
+                "it is neither a class in this file nor a named import. \
+                Default and namespace imports are not supported."
+            )
+        })?;
+    let module_file = source_file
+        .file_path
+        .parent()
+        .and_then(|directory| resolve_specifier(directory, &specifier))
+        .ok_or_else(|| {
+            anyhow!(
+                "could not resolve '{specifier}'. Import it with a relative path, \
+                a tsconfig path alias or a barrel file."
+            )
+        })?;
+    let resolved =
+        context
+            .resolver
+            .resolve_export(&module_file, &imported_name, context.base_directory)?;
+    if resolved.declaration_type != DeclarationType::Class {
+        return Err(anyhow!(
+            "'{imported_name}' in {} is not a class. `nested` takes classes; write the map inline.",
+            resolved.source_file.display()
+        ));
+    }
 
     // Keep the scanner's spelling of a path, so a provider that also has its
     // own `@Router` matches that router.
-    let declaring = fs::canonicalize(&resolved.source_file).ok()?;
+    let declaring = fs::canonicalize(&resolved.source_file)?;
     let file_path = context
         .known_files
         .get(&declaring)
         .cloned()
         .unwrap_or(declaring);
-    Some(ClassReference {
+    Ok(ClassReference {
         class_name: resolved.name,
         file_path,
     })

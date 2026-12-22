@@ -1,7 +1,7 @@
+use crate::parser::nested::NestedError;
 use crate::parser::ParsedFile;
 use crate::NestedRoute;
 use std::path::{Path, PathBuf};
-use swc_common::Span;
 use swc_ecma_ast::{
     CallExpr, Callee, Class, Decl, Decorator, Expr, Lit, ModuleDecl, ModuleItem, ObjectLit, Prop,
     PropName, PropOrSpread, Stmt,
@@ -24,7 +24,7 @@ pub struct RouterInfo {
     pub nested: Vec<NestedRoute>,
 
     /// Span of a `nested` expression the CLI can't read statically.
-    pub unsupported_nested: Option<Span>,
+    pub unsupported_nested: Option<NestedError>,
 
     pub file_path: PathBuf,
 
@@ -38,7 +38,7 @@ pub struct RouterParser;
 struct RouterOptions {
     alias: Option<String>,
     nested: Vec<NestedRoute>,
-    unsupported_nested: Option<Span>,
+    unsupported_nested: Option<NestedError>,
 }
 
 impl RouterParser {

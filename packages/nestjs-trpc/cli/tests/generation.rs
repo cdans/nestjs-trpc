@@ -199,6 +199,116 @@ fn nested_mount_of_an_unresolvable_class_names_its_path() {
 }
 
 #[test]
+fn nested_mount_that_does_not_resolve_to_a_class_names_the_cause() {
+    for (import, provider, cause) in [
+        (
+            "import { UsersProcedures } from './users';",
+            "export const UsersProcedures = { list: 1 };\n",
+            "is not a class",
+        ),
+        (
+            "import UsersProcedures from './users';",
+            "export default class UsersProcedures {}\n",
+            "Default and namespace imports are not supported",
+        ),
+        (
+            "import { UsersProcedures } from './users';",
+            "export class UsersProcedures {\n",
+            "users.ts",
+        ),
+    ] {
+        let project = TempDir::new().expect("Failed to create temp directory");
+        fs::write(project.path().join("users.ts"), provider).unwrap();
+        fs::write(
+            project.path().join("admin.router.ts"),
+            format!(
+                "import {{ Router }} from 'nestjs-trpc';\n{import}\n\n@Router({{ alias: 'admin', nested: {{ users: UsersProcedures }} }})\nexport class AdminRouter {{}}\n"
+            ),
+        )
+        .unwrap();
+
+        let error = run_generation(
+            project.path(),
+            &project.path().join("generated"),
+            "**/*.router.ts",
+            None,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(error.contains("mounted at \"admin.users\""), "{error}");
+        assert!(error.contains(cause), "{error}");
+        assert!(!error.contains("relative path"), "{error}");
+    }
+}
+
+fn generate_admin_router(nested: &str) -> Result<String, String> {
+    let project = TempDir::new().expect("Failed to create temp directory");
+    fs::write(
+        project.path().join("users.ts"),
+        "import { Query } from 'nestjs-trpc';\nexport class UsersProcedures {\n  @Query()\n  list() {\n    return [];\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("admin.router.ts"),
+        format!(
+            "import {{ Query, Router }} from 'nestjs-trpc';\nimport {{ UsersProcedures }} from './users';\n\n@Router({{ alias: 'admin', nested: {nested} }})\nexport class AdminRouter {{\n  @Query()\n  stats() {{\n    return 0;\n  }}\n}}\n"
+        ),
+    )
+    .unwrap();
+
+    let output_path = project.path().join("generated");
+    run_generation(project.path(), &output_path, "**/*.router.ts", None, false)
+        .map_err(|error| error.to_string())?;
+    Ok(fs::read_to_string(output_path.join("server.ts")).unwrap())
+}
+
+#[test]
+fn nested_map_behind_a_type_assertion_still_generates() {
+    for nested in [
+        "{ users: UsersProcedures } as const",
+        "({ users: UsersProcedures } satisfies object)",
+        "{ users: { procedures: UsersProcedures } as const }",
+    ] {
+        let output = generate_admin_router(nested).unwrap();
+        assert!(
+            output.contains("users: t.router({\n      list:"),
+            "{nested}:\n{output}"
+        );
+    }
+}
+
+#[test]
+fn nested_map_the_runtime_would_reject_fails_generation_with_its_path() {
+    for (nested, message) in [
+        (
+            "{ '': UsersProcedures }",
+            "Keys cannot be empty or contain a dot.",
+        ),
+        (
+            "{ 'a.b': UsersProcedures }",
+            "Keys cannot be empty or contain a dot.",
+        ),
+        (
+            "{ users: { procedures: UsersProcedures, paid: UsersProcedures } }",
+            "takes only `procedures` and `nested`",
+        ),
+        (
+            "{ stats: UsersProcedures }",
+            "\"admin.stats\" is both a procedure and a nested router.",
+        ),
+        (
+            "{ users: { procedures: UsersProcedures, nested: { list: UsersProcedures } } }",
+            "\"admin.users.list\" is both a procedure and a nested router.",
+        ),
+    ] {
+        let error = generate_admin_router(nested).unwrap_err();
+        assert!(error.contains(message), "{nested}: {error}");
+    }
+}
+
+#[test]
 fn nested_map_the_cli_cannot_read_fails_generation_with_the_expression() {
     for (options, expression) in [
         ("nested: mounts", "mounts"),
