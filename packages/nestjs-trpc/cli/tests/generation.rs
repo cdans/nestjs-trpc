@@ -200,20 +200,22 @@ fn nested_mount_of_an_unresolvable_class_names_its_path() {
 
 #[test]
 fn nested_map_the_cli_cannot_read_fails_generation_with_the_expression() {
-    for (nested, expression) in [
-        ("mounts", "mounts"),
-        ("{ users: mounts.users }", "mounts.users"),
-        ("{ ...mounts }", "...mounts"),
+    for (options, expression) in [
+        ("nested: mounts", "mounts"),
+        ("nested: { users: mounts.users }", "mounts.users"),
+        ("nested: { ...mounts }", "...mounts"),
         (
-            "{ users: { procedures: UsersProcedures, nested: mounts } }",
+            "nested: { users: { procedures: UsersProcedures, nested: mounts } }",
             "mounts",
         ),
+        ("nested", "nested"),
+        ("...options", "...options"),
     ] {
         let project = TempDir::new().expect("Failed to create temp directory");
         fs::write(
             project.path().join("admin.router.ts"),
             format!(
-                "import {{ Router }} from 'nestjs-trpc';\nimport {{ UsersProcedures }} from './users';\n\nconst mounts = {{ users: UsersProcedures }};\n\n@Router({{ alias: 'admin', nested: {nested} }})\nexport class AdminRouter {{}}\n"
+                "import {{ Router }} from 'nestjs-trpc';\nimport {{ UsersProcedures }} from './users';\n\nconst mounts = {{ users: UsersProcedures }};\nconst nested = mounts;\nconst options = {{ nested }};\n\n@Router({{ alias: 'admin', {options} }})\nexport class AdminRouter {{}}\n"
             ),
         )
         .unwrap();

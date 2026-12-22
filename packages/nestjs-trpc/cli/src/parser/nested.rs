@@ -9,23 +9,33 @@ use std::path::Path;
 use swc_common::{Span, Spanned};
 use swc_ecma_ast::{Expr, ObjectLit, Prop, PropOrSpread};
 
-use super::router::{extract_property_box, property_key_name};
+use super::router::property_key_name;
 use crate::{ClassReference, NestedRoute};
 
 pub(super) type NestedResult<T> = Result<T, Span>;
 
-fn find_property<'a>(object: &'a ObjectLit, name: &str) -> Option<&'a Expr> {
-    object
-        .props
-        .iter()
-        .filter_map(extract_property_box)
-        .find_map(|property| {
-            let Prop::KeyValue(key_value) = property else {
-                return None;
-            };
-            (property_key_name(&key_value.key).as_deref() == Some(name))
-                .then_some(&*key_value.value)
-        })
+/// Finds `name: value` in `object`. A shorthand `name` or a spread could also carry
+/// the property, but the CLI cannot see through either, so both fail rather than
+/// generating without it.
+fn find_property<'a>(object: &'a ObjectLit, name: &str) -> NestedResult<Option<&'a Expr>> {
+    for property_or_spread in &object.props {
+        let property = match property_or_spread {
+            PropOrSpread::Spread(spread) => return Err(spread.span()),
+            PropOrSpread::Prop(property) => &**property,
+        };
+        match property {
+            Prop::KeyValue(key_value)
+                if property_key_name(&key_value.key).as_deref() == Some(name) =>
+            {
+                return Ok(Some(&*key_value.value));
+            }
+            Prop::Shorthand(identifier) if identifier.sym.as_ref() == name => {
+                return Err(identifier.span);
+            }
+            _ => {}
+        }
+    }
+    Ok(None)
 }
 
 /// Parses `name: { ... }` of `object`; a missing property is an empty map.
@@ -34,7 +44,7 @@ pub(super) fn parse_nested_property_of(
     name: &str,
     file_path: &Path,
 ) -> NestedResult<Vec<NestedRoute>> {
-    match find_property(object, name) {
+    match find_property(object, name)? {
         None => Ok(Vec::new()),
         Some(Expr::Object(nested)) => parse_nested_map(nested, file_path),
         Some(other) => Err(other.span()),
@@ -84,7 +94,7 @@ fn parse_nested_level(
     object: &ObjectLit,
     file_path: &Path,
 ) -> NestedResult<NestedRoute> {
-    let Some(procedures) = find_property(object, "procedures") else {
+    let Some(procedures) = find_property(object, "procedures")? else {
         return Ok(NestedRoute {
             key,
             procedures: None,

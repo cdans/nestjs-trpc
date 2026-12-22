@@ -213,7 +213,7 @@ impl RouterParser {
     }
 }
 
-pub(super) fn extract_property_box(property_or_spread: &PropOrSpread) -> Option<&Prop> {
+fn extract_property_box(property_or_spread: &PropOrSpread) -> Option<&Prop> {
     let PropOrSpread::Prop(property) = property_or_spread else {
         return None;
     };

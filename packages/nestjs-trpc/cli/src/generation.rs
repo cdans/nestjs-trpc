@@ -164,7 +164,7 @@ fn unsupported_nested_error(
         path: parsed_file.file_path.clone(),
         decorator: "Router".to_string(),
         message: format!(
-            "{class_name} uses `{}` at line {line}, column {column} in `nested`. \
+            "{class_name} uses `{}` at line {line}, column {column} where the CLI expects an inline `nested` map. \
             The CLI only reads inline objects of `key: Class` and `key: {{ ... }}` entries, \
             so write the map inline.",
             parsed_file.get_source_text(span)
