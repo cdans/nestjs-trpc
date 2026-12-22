@@ -50,6 +50,7 @@ packages/nestjs-trpc/native/
 
 # Generated/build artifacts
 packages/nestjs-trpc/cli/@generated/
+packages/nestjs-trpc/cli/src/@generated/
 **/*.rlib
 
 # Compiled test files
