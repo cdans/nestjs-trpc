@@ -236,29 +236,52 @@ fn extract_routers(parsed_files: &[ParsedFile]) -> Result<Vec<RouterMetadata>> {
 }
 
 /// Gives each class that output inference imports its own local name, so two
-/// classes of the same name from different files don't share one import.
+/// classes of the same name from different files don't share one import. The
+/// first file keeps the class name; later ones get `Class_N`, skipping any name
+/// already taken by a real class or an earlier alias.
 fn disambiguate_inference_names(routers: &mut [RouterMetadata]) {
-    let mut files_by_class: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    let inferences = routers
+    let mut inferences: Vec<&mut OutputInference> = routers
         .iter_mut()
         .flat_map(|router| &mut router.procedures)
-        .filter_map(|procedure| procedure.output_inference.as_mut());
+        .filter_map(|procedure| procedure.output_inference.as_mut())
+        .collect();
 
-    for inference in inferences {
-        let files = files_by_class
-            .entry(inference.router_class_name.clone())
-            .or_default();
-        let index = files
-            .iter()
-            .position(|file| *file == inference.router_file_path)
-            .unwrap_or_else(|| {
-                files.push(inference.router_file_path.clone());
-                files.len() - 1
-            });
-        // `Class_2` could clash with a real class of that name; pick a free name if it ever does.
-        if index > 0 {
-            inference.local_name = format!("{}_{}", inference.router_class_name, index + 1);
+    let mut taken: HashSet<String> = inferences
+        .iter()
+        .map(|inference| inference.router_class_name.clone())
+        .collect();
+    let mut seen_classes: HashSet<String> = HashSet::new();
+    let mut local_names: HashMap<(String, PathBuf), String> = HashMap::new();
+
+    for inference in &mut inferences {
+        let key = (
+            inference.router_class_name.clone(),
+            inference.router_file_path.clone(),
+        );
+        let local_name = local_names.entry(key).or_insert_with(|| {
+            next_local_name(&inference.router_class_name, &mut seen_classes, &mut taken)
+        });
+        inference.local_name.clone_from(local_name);
+    }
+}
+
+/// The class name for its first file; after that, the first `Class_N` (N >= 2)
+/// not in `taken`, which it reserves.
+fn next_local_name(
+    class_name: &str,
+    seen_classes: &mut HashSet<String>,
+    taken: &mut HashSet<String>,
+) -> String {
+    if seen_classes.insert(class_name.to_string()) {
+        return class_name.to_string();
+    }
+    let mut index = 2;
+    loop {
+        let alias = format!("{class_name}_{index}");
+        if taken.insert(alias.clone()) {
+            return alias;
         }
+        index += 1;
     }
 }
 

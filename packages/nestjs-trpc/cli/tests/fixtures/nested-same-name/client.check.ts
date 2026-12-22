@@ -8,3 +8,6 @@ export const members: Promise<number> = client.portal.users.list();
 export const wrongStaff: Promise<number> = client.admin.users.list();
 // @ts-expect-error portal.users.list returns a number
 export const wrongMembers: Promise<string> = client.portal.users.list();
+export const guests: Promise<boolean> = client.guest.users.list();
+// @ts-expect-error guest.users.list returns a boolean
+export const wrongGuests: Promise<string> = client.guest.users.list();
