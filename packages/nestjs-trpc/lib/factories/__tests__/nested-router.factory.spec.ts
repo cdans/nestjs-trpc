@@ -72,6 +72,10 @@ describe('RouterFactory nested procedures', () => {
     @Injectable()
     class OverrideUsersProcedures extends PaidUsersProcedures {
       list() {
+        return this.label();
+      }
+
+      label() {
         return 'override';
       }
     }
@@ -87,6 +91,7 @@ describe('RouterFactory nested procedures', () => {
     });
 
     await expect(caller.admin.users.list()).resolves.toBe('override');
+    expect(caller.admin.users.label).toBeUndefined();
   });
 
   it('nests groups recursively and gives an expanded level its own procedures', async () => {

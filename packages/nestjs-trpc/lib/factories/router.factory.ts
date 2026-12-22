@@ -168,9 +168,10 @@ export class RouterFactory {
     const classMiddlewares: RouterInstance['middlewares'] =
       Reflect.getMetadata(MIDDLEWARES_KEY, proceduresClass) || [];
 
-    // A provider can have helper methods; only decorated ones become endpoints.
+    // Scan the mounted class, not the resolved instance: a `useClass` override may add
+    // methods the mounted class lacks. Only decorated methods become endpoints.
     const procedures = this.procedureFactory
-      .getProcedures(instance, proceduresClass.prototype)
+      .getProcedures(proceduresClass.prototype, proceduresClass.prototype)
       .filter((procedure) => procedure.type != null);
 
     this.logger.log(
